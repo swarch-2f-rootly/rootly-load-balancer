@@ -29,18 +29,30 @@ http {
   resolver 127.0.0.11 valid=10s;
   resolver_timeout 5s;
 
-  # Logging
-  access_log /var/log/nginx/lb-access.log;
-  error_log /var/log/nginx/lb-error.log;
+  # Formato de log personalizado con información detallada de upstream
+  log_format upstream_detailed '\$remote_addr - \$remote_user [\$time_local] '
+                           '"\$request" \$status \$body_bytes_sent '
+                           '"\$http_referer" "\$http_user_agent" '
+                           'upstream_addr: \$upstream_addr '
+                           'upstream_status: \$upstream_status '
+                           'upstream_response_time: \$upstream_response_time '
+                           'request_time: \$request_time';
+
+  # Logging con formato detallado
+  access_log /var/log/nginx/lb-access.log upstream_detailed;
+  access_log /dev/stdout upstream_detailed;
+  error_log /var/log/nginx/lb-error.log warn;
+  error_log /dev/stderr warn;
 
   # Load balancer para be-data-ingestion
   # Configuración generada dinámicamente con $REPLICAS réplica(s)
   upstream be-data-ingestion {
 EOF
 
-# Agregar una línea server por cada réplica
+# Agregar una línea server por cada réplica individual
+# Docker Compose crea réplicas con nombres: rootly-deployment-be-data-ingestion-1, rootly-deployment-be-data-ingestion-2, etc.
 for i in $(seq 1 $REPLICAS); do
-    echo "    server be-data-ingestion:8000 max_fails=3 fail_timeout=30s;" >> /etc/nginx/nginx.conf
+    echo "    server rootly-deployment-be-data-ingestion-$i:8000 max_fails=3 fail_timeout=30s;" >> /etc/nginx/nginx.conf
 done
 
 cat >> /etc/nginx/nginx.conf << EOF
@@ -62,6 +74,7 @@ cat >> /etc/nginx/nginx.conf << EOF
       proxy_set_header X-Real-IP \$remote_addr;
       proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
       proxy_set_header X-Forwarded-Proto \$scheme;
+      proxy_set_header Connection "";
       
       proxy_connect_timeout 60s;
       proxy_send_timeout 60s;
@@ -91,6 +104,9 @@ echo "[Load Balancer] Validando configuración..."
 nginx -t
 
 echo "[Load Balancer] ✓ Configuración generada y validada para $REPLICAS réplica(s)"
+for i in $(seq 1 $REPLICAS); do
+    echo "[Load Balancer]   → rootly-deployment-be-data-ingestion-$i:8000"
+done
 
 # Ejecutar nginx en primer plano
 exec nginx -g 'daemon off;'
